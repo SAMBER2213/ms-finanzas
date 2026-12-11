@@ -1,0 +1,354 @@
+openapi: 3.0.3
+info:
+  title: 'ms-finanzas: Finanzas y Presupuesto'
+  version: 0.1.0
+  description: 'Gastos de reparacion y presupuesto anual. Guarda el costo de cada incidencia. Base logica:
+    finanzas_db.
+
+
+    Estado de cada operacion (campo x-estado): implementado = ya existe en el codigo del repositorio;
+    esqueleto = existe una version basica (listar, ver por id, crear) que debe completarse con las reglas
+    de negocio; planificado = solo documentado, falta construirlo.'
+servers:
+- url: http://localhost:3004
+  description: Directo, en desarrollo
+- url: http://localhost:9080/ms-finanzas
+  description: Por Traefik, en desarrollo
+tags:
+- name: Salud
+  description: Convenciones /ping y /health
+- name: Gastos
+  description: Gastos de mantenimiento
+- name: Presupuestos
+  description: Presupuesto anual y ejecucion
+paths:
+  /ping:
+    get:
+      summary: Comprobacion rapida de que el servicio responde
+      tags:
+      - Salud
+      operationId: ping
+      responses:
+        '200':
+          description: El servicio responde
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ping'
+      x-operacion: Convencion /ping
+      x-estado: implementado
+  /health:
+    get:
+      summary: Comprobacion profunda con la base de datos
+      tags:
+      - Salud
+      operationId: health
+      responses:
+        '200':
+          description: Servicio y base de datos en buen estado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+        '503':
+          description: La base de datos no responde
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Salud'
+      x-operacion: Convencion /health
+      x-estado: implementado
+  /gastos:
+    get:
+      summary: Consultar gastos de mantenimiento
+      tags: &id004
+      - Gastos
+      description: 'Rol autorizado: Administrador.'
+      operationId: listarGastos
+      parameters:
+      - name: incidencia_id
+        in: query
+        required: false
+        schema: &id001
+          type: string
+      - name: incidencia_ids
+        in: query
+        required: false
+        schema:
+          type: array
+          items: *id001
+        description: Varias incidencias en una sola llamada
+      - name: proveedor_id
+        in: query
+        required: false
+        schema: *id001
+      - name: concepto
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - repuestos
+          - mano_de_obra
+      - name: fecha_desde
+        in: query
+        required: false
+        schema: &id002
+          type: string
+          format: date
+      - name: fecha_hasta
+        in: query
+        required: false
+        schema: *id002
+      - name: pagina
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: limite
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: Gastos y totales
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  gastos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Gasto'
+                  total_monto: &id003
+                    type: number
+                  total_por_incidencia:
+                    type: object
+                    additionalProperties: *id003
+        '503': &id005
+          description: Base de datos no disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-operacion: Q-14 (RF-21)
+      x-estado: esqueleto
+    post:
+      summary: Registrar gasto de una reparacion
+      tags: *id004
+      description: 'Paso 2 de la Saga de cierre (ADR-0010). Si falla, api-bff reabre la incidencia.
+
+
+        Rol autorizado: Administrador.'
+      operationId: registrarGasto
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                incidencia_id: *id001
+                concepto:
+                  type: string
+                  enum:
+                  - repuestos
+                  - mano_de_obra
+                descripcion: *id001
+                monto:
+                  type: number
+                  minimum: 0
+                  exclusiveMinimum: true
+                fecha: *id002
+                proveedor_id: *id001
+              required:
+              - incidencia_id
+              - concepto
+              - monto
+      responses:
+        '201':
+          description: Gasto registrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gasto'
+        '400': &id007
+          description: Datos invalidos o faltantes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503': *id005
+      x-operacion: A-16 (RF-09, RF-21)
+      x-estado: esqueleto
+  /gastos/{gasto_id}:
+    get:
+      summary: Consultar un gasto
+      tags: *id004
+      description: 'Rol autorizado: Administrador.'
+      operationId: obtenerGasto
+      parameters:
+      - name: gasto_id
+        in: path
+        required: true
+        schema: *id001
+        description: Identificador
+      responses:
+        '200':
+          description: Gasto
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gasto'
+        '404': &id008
+          description: No encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      x-operacion: Apoyo a Q-14
+      x-estado: esqueleto
+  /presupuestos/{anio}:
+    put:
+      summary: Definir presupuesto anual
+      tags:
+      - Presupuestos
+      description: 'Si ya existia uno, el nuevo es el vigente y el anterior queda como historico.
+
+
+        Rol autorizado: Administrador.'
+      operationId: definirPresupuesto
+      parameters:
+      - name: anio
+        in: path
+        required: true
+        schema: &id006
+          type: integer
+        description: Anio del presupuesto
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                monto_total: *id003
+              required:
+              - monto_total
+      responses:
+        '200':
+          description: Presupuesto vigente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anio: *id006
+                  monto_total: *id003
+        '400': *id007
+      x-operacion: A-17 (RF-22)
+      x-estado: planificado
+  /presupuestos/{anio}/ejecucion:
+    get:
+      summary: Comparar gastos con el presupuesto anual
+      tags:
+      - Presupuestos
+      description: 'Rol autorizado: Administrador.'
+      operationId: ejecucionPresupuesto
+      parameters:
+      - name: anio
+        in: path
+        required: true
+        schema: *id006
+        description: Anio a consultar
+      responses:
+        '200':
+          description: Ejecucion del presupuesto
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anio: *id006
+                  presupuesto_anual: *id003
+                  gasto_acumulado: *id003
+                  saldo_disponible: *id003
+                  porcentaje_ejecutado: *id003
+                  gasto_mensual:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        mes: *id006
+                        monto: *id003
+        '404': *id008
+      x-operacion: Q-13 (RF-25)
+      x-estado: planificado
+components:
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: *id001
+        campos:
+          type: array
+          items: *id001
+      required:
+      - error
+    Ping:
+      type: object
+      properties:
+        servicio: *id001
+        estado:
+          type: string
+          enum:
+          - ok
+    Salud:
+      type: object
+      properties:
+        servicio: *id001
+        estado:
+          type: string
+          enum:
+          - ok
+          - error
+        baseDeDatos: *id001
+        fecha:
+          type: string
+          format: date-time
+    Mensaje:
+      type: object
+      properties:
+        mensaje: *id001
+    Gasto:
+      type: object
+      properties:
+        gasto_id: *id001
+        incidencia_id: *id001
+        concepto:
+          type: string
+          enum:
+          - repuestos
+          - mano_de_obra
+        descripcion: *id001
+        monto: *id003
+        fecha: *id002
+        proveedor_id: *id001
+        registrado_por: *id001
+  securitySchemes:
+    claveInterna:
+      type: apiKey
+      in: header
+      name: x-clave-interna
+      description: 'Solo se exige si la variable CLAVE_INTERNA esta definida (ADR-0013). Los endpoints
+        son internos: solo los llama api-bff.'
+security:
+- claveInterna: []
+- {}

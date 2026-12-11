@@ -6,7 +6,7 @@
   },
   {
     "incidencia_id": "incidencia-demo-2",
-    "concepto": "mano de obra",
+    "concepto": "mano_de_obra",
     "monto": 150000
   }
 ]
